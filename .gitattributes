@@ -1,0 +1,6 @@
+*.exe binary
+*.dll binary
+*.ico binary
+*.cs text eol=crlf
+*.csproj text eol=crlf
+*.md text eol=lf
