@@ -1,4 +1,4 @@
-# v로 시작하는 태그(예: v0.4.2)를 올리면 Windows에서 빌드·자체 검사 후 "임시 저장(Draft)" 릴리스를 만듭니다.
+# v로 시작하는 태그(예: v0.4.2)를 올리거나 Actions에서 [Run workflow]를 누르면 Windows에서 빌드·자체 검사 후 "임시 저장(Draft)" 릴리스를 만듭니다.
 # Draft는 업데이트 버튼에 나타나지 않습니다. 저장소 주인이 GitHub에서 [Publish release]를 눌러야 배포됩니다.
 name: release
 
@@ -19,13 +19,18 @@ jobs:
       - name: 빌드 (.NET Framework 4.8, x64)
         run: dotnet build -c Release -nologo
 
-      - name: 태그와 프로그램 버전 일치 확인
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: 버전 확인 (태그로 시작했으면 태그와 일치해야 함)
+        id: ver
         shell: pwsh
         run: |
-          $v = (Get-Item bin/Release/net48/ZipEasy.exe).VersionInfo.FileVersion
-          $tag = '${{ github.ref_name }}'.TrimStart('v')
-          if (-not ($v -eq $tag -or $v.StartsWith("$tag."))) { throw "EXE 버전 $v 와 태그 $tag 가 다릅니다." }
+          $fv = [Version](Get-Item bin/Release/net48/ZipEasy.exe).VersionInfo.FileVersion
+          $v = "$($fv.Major).$($fv.Minor).$($fv.Build)"
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tag -ne $v) { throw "EXE 버전 $v 와 태그 $tag 가 다릅니다." }
+          }
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+          Write-Host "릴리스 버전: v$v"
 
       - name: 자체 검사 (실제 Windows + 내장 7-Zip 엔진)
         shell: pwsh
@@ -45,14 +50,14 @@ jobs:
           path: bin/Release/net48/ZipEasy.exe
 
       - name: 임시 저장(Draft) 릴리스 만들기
-        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = '${{ steps.ver.outputs.tag }}'
+          gh release view $tag 2>$null; if ($LASTEXITCODE -eq 0) { throw "$tag 릴리스가 이미 있습니다. 버전을 올리세요." }
           $h = (Get-FileHash bin/Release/net48/ZipEasy.exe -Algorithm SHA256).Hash
           $notesFile = "release-notes/$tag.md"
           $notes = if (Test-Path $notesFile) { Get-Content $notesFile -Raw -Encoding utf8 } else { "ZipEasy $tag" }
           "$notes`n`nSHA256: $h" | Set-Content -Path notes.md -Encoding utf8
-          gh release create $tag bin/Release/net48/ZipEasy.exe --draft --title "ZipEasy $($tag.TrimStart('v'))" --notes-file notes.md
+          gh release create $tag bin/Release/net48/ZipEasy.exe --draft --target $env:GITHUB_SHA --title "ZipEasy $($tag.TrimStart('v'))" --notes-file notes.md

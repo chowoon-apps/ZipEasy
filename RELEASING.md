@@ -22,5 +22,5 @@
 Draft는 업데이트 버튼에 잡히지 않으며, 저장소 주인이 GitHub에서 [Publish release]를 눌러야 배포됩니다.
 릴리스 본문은 `release-notes/<태그>.md`에 미리 씁니다. 검사가 실패하면 릴리스가 만들어지지 않습니다.
 ```
-git tag v0.4.2 && git push origin v0.4.2
+gh workflow run release.yml --repo chowoon-apps/ZipEasy   (또는 GitHub Actions 화면에서 [Run workflow])
 ```
