@@ -256,6 +256,7 @@ namespace ZipEasy
                 Registration.RegisterMenu(AppInfo.InstalledExe);
                 Registration.RegisterUninstall(AppInfo.InstalledExe, AppInfo.InstallDir);
                 Native.NotifyAssociationsChanged();
+                Shortcuts.EnsureStartMenu(AppInfo.InstalledExe, log);
             }
             catch (Exception ex)
             {

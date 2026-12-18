@@ -27,6 +27,7 @@ namespace ZipEasy
                         Core.Engine = Path.Combine(temp, "engine", "7z.exe");
                     }
                     Core.SelfTest();
+                    Shortcuts.SelfTest(AppInfo.SelfPath);
                     using (var form = new MainForm(new string[0])) { var handle = form.Handle; }
                     File.WriteAllText(args[1], "PASS", Encoding.UTF8);
                     return 0;

@@ -15,7 +15,7 @@ namespace ZipEasy
     /// <summary>고정 설치 경로와 버전 정보.</summary>
     static class AppInfo
     {
-        public const string Version = "0.4.2";
+        public const string Version = "0.4.3";
         public const string EngineVersion = "26.06";
         public static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ZipEasy");
         public static readonly string InstalledExe = Path.Combine(InstallDir, "ZipEasy.exe");
@@ -354,7 +354,7 @@ namespace ZipEasy
             "Version.txt", "Register-Installed.ps1", "Uninstall.ps1", "Associations.ps1", "Volumes.ps1", "Build-App.ps1"
         };
 
-        public static InstallResult Install(Action<string> log)
+        public static InstallResult Install(Action<string> log, bool desktopShortcut = false)
         {
             string root = AppInfo.InstallDir, exe = AppInfo.InstalledExe;
             var result = new InstallResult();
@@ -441,7 +441,15 @@ namespace ZipEasy
                         return result;
                     }
 
-                    // 5) 쓰지 않게 된 0.3.0 부속 파일 정리(알려진 이름만, 링크는 건드리지 않음)
+                    // 5) 시작 메뉴 바로가기(항상), 바탕화면 바로가기(선택)
+                    Shortcuts.EnsureStartMenu(exe, log);
+                    if (desktopShortcut)
+                    {
+                        try { Shortcuts.Create(Shortcuts.DesktopPath, exe); log("바탕화면 바로가기 생성"); }
+                        catch (Exception ex) { log("바탕화면 바로가기를 만들지 못했습니다(사용에는 지장 없음): " + ex.Message); }
+                    }
+
+                    // 6) 쓰지 않게 된 0.3.0 부속 파일 정리(알려진 이름만, 링크는 건드리지 않음)
                     foreach (var f in LegacyFiles)
                     {
                         string p = Path.Combine(root, f);
@@ -536,6 +544,8 @@ namespace ZipEasy
                     "미리보기 파일", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
                 Registration.RemoveMenu();
+                foreach (var lnk in new[] { Shortcuts.StartMenuPath, Shortcuts.DesktopPath })
+                    if (!Shortcuts.RemoveIfOurs(lnk, AppInfo.InstalledExe)) residual.Add(lnk);
                 Registration.RemoveApplication();
                 Native.NotifyAssociationsChanged();
 

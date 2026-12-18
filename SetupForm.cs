@@ -13,6 +13,7 @@ namespace ZipEasy
         readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
         readonly Button main = new Button { AutoSize = true, Height = 32, MinimumSize = new Size(120, 32) };
         readonly Button close = new Button { Text = "닫기", AutoSize = true, Height = 32, MinimumSize = new Size(90, 32) };
+        readonly CheckBox desktop = new CheckBox { Text = "바탕화면에 바로가기 만들기", AutoSize = true, Margin = new Padding(0, 8, 12, 0) };
         bool done, busy;
 
         public SetupForm()
@@ -37,6 +38,7 @@ namespace ZipEasy
                 Text = "설치 위치: " + AppInfo.InstallDir +
                        "\r\n설치된 버전: " + (installed ?? "없음") + "   →   이번 버전: " + AppInfo.Version +
                        "\r\n포함된 압축 엔진: 7-Zip " + AppInfo.EngineVersion + " 공식 x64 (별도 다운로드 없음)" +
+                       "\r\n시작 메뉴에 ZipEasy 바로가기가 만들어집니다." +
                        "\r\n\r\n관리자 권한이 필요 없으며, settings.json과 Windows 기본 앱 선택은 유지됩니다." +
                        "\r\n설치 후 이 파일(다운로드한 ZipEasy.exe)은 삭제해도 됩니다."
             };
@@ -47,6 +49,8 @@ namespace ZipEasy
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
             buttons.Controls.Add(close);
             buttons.Controls.Add(main);
+            buttons.Controls.Add(desktop);
+            desktop.Checked = File.Exists(Shortcuts.DesktopPath);
             layout.Controls.Add(buttons, 0, 2);
             Controls.Add(layout);
             AcceptButton = main;
@@ -77,10 +81,11 @@ namespace ZipEasy
                 return;
             }
             busy = true;
-            main.Enabled = close.Enabled = false;
+            main.Enabled = close.Enabled = desktop.Enabled = false;
+            bool wantDesktop = desktop.Checked;
             try
             {
-                var result = await Task.Run(() => Installer.Install(Append));
+                var result = await Task.Run(() => Installer.Install(Append, wantDesktop));
                 done = true;
                 main.Text = "ZipEasy 실행";
                 if (result.Warning != null)
@@ -109,6 +114,7 @@ namespace ZipEasy
             {
                 busy = false;
                 main.Enabled = close.Enabled = true;
+                desktop.Enabled = !done;
             }
         }
     }
