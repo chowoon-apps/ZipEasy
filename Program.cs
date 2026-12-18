@@ -47,9 +47,18 @@ namespace ZipEasy
                     return 0;
                 }
 
+                // 업데이트 직후: ZipEasy.exe --updated <이전 프로세스 번호>
+                int updatedFrom = 0;
+                if (args.Length >= 2 && args[0] == "--updated")
+                {
+                    int.TryParse(args[1], out updatedFrom);
+                    args = new string[0];
+                }
+                else Updater.CleanupLeftovers();
+
                 // 설치된 프로그램: 엔진이 없거나 손상됐으면 내장 엔진으로 복구 후 실행
                 try { Payload.EnsureEngine(Core.Root); } catch { }
-                Application.Run(new MainForm(args));
+                Application.Run(new MainForm(args) { UpdatedFrom = updatedFrom });
                 return 0;
             }
             catch (Exception e)

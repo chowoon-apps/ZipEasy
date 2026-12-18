@@ -15,7 +15,7 @@ namespace ZipEasy
     /// <summary>고정 설치 경로와 버전 정보.</summary>
     static class AppInfo
     {
-        public const string Version = "0.4.0";
+        public const string Version = "0.4.1";
         public const string EngineVersion = "26.06";
         public static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ZipEasy");
         public static readonly string InstalledExe = Path.Combine(InstallDir, "ZipEasy.exe");
@@ -540,7 +540,7 @@ namespace ZipEasy
                 Native.NotifyAssociationsChanged();
 
                 // 프로그램 소유 파일만 정확한 이름으로 삭제(폴더 전체 재귀 삭제 안 함)
-                foreach (var f in Installer.LegacyFiles.Concat(new[] { "settings.json", "settings.json.tmp" })) RemoveFile(Path.Combine(root, f));
+                foreach (var f in Installer.LegacyFiles.Concat(new[] { "settings.json", "settings.json.tmp", "ZipEasy.exe.old", "ZipEasy.exe.download", "ZipEasy.exe.new" })) RemoveFile(Path.Combine(root, f));
                 foreach (var dir in new[] { "Icons", "engine" })
                 {
                     string target = Path.Combine(root, dir);

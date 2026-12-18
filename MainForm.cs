@@ -28,6 +28,9 @@ namespace ZipEasy
         bool dark;
         Stopwatch watch;
         CancellationTokenSource cts;
+        /// <summary>업데이트로 시작된 경우 이전 프로세스 번호(0이면 일반 실행).</summary>
+        public int UpdatedFrom;
+        bool skipSave;
         // 진행 속도 계산용: 현재 단계의 기준 바이트(압축파일 크기 또는 압축 대상 크기)와 단계 시작 시각
         long stepBytes;
         int stepMax;
@@ -69,6 +72,7 @@ namespace ZipEasy
             AddButton(toolbar, "검사", () => Work("test", null));
             AddButton(toolbar, "최근 파일", () => RecentMenu(toolbar));
             AddButton(toolbar, "환경설정", () => Settings());
+            AddButton(toolbar, "업데이트 확인", () => CheckUpdate());
             AddButton(toolbar, "상세 로그", () => ToggleLog());
             layout.Controls.Add(toolbar, 0, 0);
             layout.Controls.Add(volumeLabel, 0, 1);
@@ -191,11 +195,18 @@ namespace ZipEasy
                     e.Cancel = true;
                     MessageBox.Show("압축 작업이 끝난 후 닫아 주세요.\r\n중단하려면 [작업 취소] 버튼을 누르세요.");
                 }
-                else SavePrefs();
+                else if (!skipSave) SavePrefs();
             };
             ApplyTheme(this);
             Shown += async (s, e) =>
             {
+                if (UpdatedFrom > 0)
+                {
+                    Updater.SignalReady(UpdatedFrom);
+                    state.Text = "ZipEasy " + AppInfo.Version + "(으)로 업데이트 완료";
+                    int oldPid = UpdatedFrom;
+                    var finishing = Task.Run(() => Updater.FinishAfterUpdate(oldPid, Append));
+                }
                 try { split.SplitterDistance = Math.Max(64, Math.Min(prefs.GetInt("queueHeight", 115), split.Height - 125)); } catch { }
                 if (!File.Exists(Core.Engine) || !File.Exists(System.IO.Path.Combine(Core.Root, "engine", "7z.dll")))
                 {
@@ -962,6 +973,10 @@ namespace ZipEasy
                            "\r\n7-Zip: Copyright (C) Igor Pavlov. GNU LGPL + unRAR 제한. 라이선스: engine\\License.txt",
                     AutoSize = true
                 });
+                bool update = false;
+                var updateButton = new Button { Text = "업데이트 확인", AutoSize = true };
+                updateButton.Click += (s, e) => { update = true; f.DialogResult = DialogResult.Cancel; };
+                ab.Controls.Add(updateButton);
                 var uninstall = new Button { Text = "ZipEasy 제거", AutoSize = true };
                 bool remove = false;
                 uninstall.Click += (s, e) =>
@@ -1000,6 +1015,7 @@ namespace ZipEasy
                     ApplyTheme(this);
                     SavePrefs();
                 }
+                if (update && !remove) BeginInvoke((Action)CheckUpdate);
                 if (remove)
                 {
                     SavePrefs();
@@ -1007,6 +1023,85 @@ namespace ZipEasy
                     Close();
                 }
             }
+        }
+
+        // ───────────────────────── 업데이트 ─────────────────────────
+        /// <summary>[업데이트 확인]: GitHub 최신 릴리스 확인 → 확인 창 → 다운로드·검증 → 교체 후 새 버전 실행.</summary>
+        async void CheckUpdate()
+        {
+            if (busy) return;
+            if (!AppInfo.RunningFromInstallDir)
+            {
+                MessageBox.Show("설치된 ZipEasy에서만 업데이트할 수 있습니다.", "ZipEasy");
+                return;
+            }
+            UpdateInfo info;
+            SetBusy(true);
+            state.Text = "업데이트 확인 중...";
+            try { info = await Task.Run(() => Updater.CheckLatest()); }
+            catch (Exception ex)
+            {
+                SetBusy(false);
+                state.Text = "업데이트 확인 실패";
+                MessageBox.Show(ex.Message, "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            SetBusy(false);
+
+            if (!Updater.IsNewer(info))
+            {
+                state.Text = "최신 버전입니다 (" + AppInfo.Version + ")";
+                MessageBox.Show("현재 최신 버전을 사용 중입니다.\r\n현재 버전: " + AppInfo.Version + (info != null ? "\r\n배포된 최신 버전: " + info.Tag.TrimStart('v', 'V') : ""), "업데이트 확인");
+                return;
+            }
+
+            string other = Running.Find(Process.GetCurrentProcess().Id);
+            if (other != null)
+            {
+                MessageBox.Show("다른 ZipEasy 창이 열려 있습니다. 다른 창을 모두 닫은 뒤 다시 [업데이트 확인]을 눌러 주세요.", "업데이트");
+                return;
+            }
+
+            string notes = (info.Notes ?? "").Trim();
+            notes = Regex.Replace(notes, @"(?im)^.*SHA256.*$", "").Trim();
+            if (notes.Length > 1200) notes = notes.Substring(0, 1200) + " ...";
+            if (MessageBox.Show("새 버전이 있습니다.\r\n\r\n현재 " + AppInfo.Version + "  →  새 버전 " + info.Tag.TrimStart('v', 'V') +
+                    " (" + Core.Size(info.Size) + ")" + (notes.Length > 0 ? "\r\n\r\n변경 내용:\r\n" + notes : "") +
+                    "\r\n\r\n지금 업데이트할까요? 받은 파일을 검사한 뒤 ZipEasy가 다시 시작됩니다.\r\n설정과 기본 앱 연결은 그대로 유지됩니다.",
+                    "ZipEasy 업데이트", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                state.Text = "업데이트를 미뤘습니다";
+                return;
+            }
+
+            SetBusy(true);
+            state.Text = "업데이트 내려받는 중...";
+            var token = cts.Token;
+            string downloaded = Updater.DownloadPath;
+            BeginStep(info.Size);
+            try
+            {
+                await Task.Run(() => Updater.Download(info, downloaded, UpdateProgress, token));
+                state.Text = "검사 완료 · 새 버전을 시작하는 중...";
+                SavePrefs();
+                await Task.Run(() => Updater.ApplyAndLaunch(downloaded));
+            }
+            catch (OperationCanceledException)
+            {
+                SetBusy(false);
+                Canceled();
+                return;
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false);
+                Error(new IOException("업데이트 실패: " + ex.Message + "\r\n현재 버전은 그대로 사용할 수 있습니다.", ex));
+                return;
+            }
+            // 새 버전이 정상 시작됨 → 이 창은 설정을 다시 저장하지 않고 닫습니다.
+            skipSave = true;
+            SetBusy(false);
+            Close();
         }
 
         static string EngineVersionText()
