@@ -15,7 +15,7 @@ namespace ZipEasy
     /// <summary>고정 설치 경로와 버전 정보.</summary>
     static class AppInfo
     {
-        public const string Version = "0.4.4";
+        public const string Version = "0.4.5";
         public const string EngineVersion = "26.06";
         public static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ZipEasy");
         public static readonly string InstalledExe = Path.Combine(InstallDir, "ZipEasy.exe");

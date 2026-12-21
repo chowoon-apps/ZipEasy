@@ -41,7 +41,7 @@ namespace ZipEasy
         // ── 컨트롤 ──
         readonly ListView queue = new ListView(), view = new ListView();
         readonly TextBox dest = new TextBox(), pass = new TextBox(), search = new TextBox(), log = new TextBox();
-        readonly CheckBox openFolder = new CheckBox { Text = "해제 후 폴더 열기", AutoSize = true };
+        readonly CheckBox openFolder = new CheckBox { Text = "작업 후 폴더 열기", AutoSize = true };
         readonly CheckBox auto = new CheckBox { Text = "성공 시 창 닫기", AutoSize = true };
         readonly Label state = new Label { AutoSize = true };
         readonly Label pathLabel = new Label { AutoEllipsis = true, Dock = DockStyle.Fill };
@@ -340,7 +340,19 @@ namespace ZipEasy
                     queue.Items.Add(row);
                 }
             }
-            volumeLabel.Text = groups.Count + "묶음 · 발견 " + groups.Sum(g => g.Parts.Count) + "개 · " + Core.Size(groups.Sum(g => g.Bytes)) + " · 분할 완전성은 검사로 확인";
+            if (groups.Count > 0 && groups.All(g => g.Kind.Length == 0 && !IsArchiveName(g.First)))
+            {
+                // 일반 파일·폴더만 있음 → 압축할 항목 안내
+                bool hasFolder = groups.Any(g => Directory.Exists(g.First));
+                volumeLabel.Text = "압축할 항목 " + groups.Count + "개 · " + Core.Size(groups.Sum(g => g.Bytes)) + (hasFolder ? " (폴더 안 크기는 압축할 때 계산)" : "") + " · [새 압축]으로 압축";
+            }
+            else
+                volumeLabel.Text = groups.Count + "묶음 · 발견 " + groups.Sum(g => g.Parts.Count) + "개 · " + Core.Size(groups.Sum(g => g.Bytes)) + " · 분할 완전성은 검사로 확인";
+        }
+
+        static bool IsArchiveName(string path)
+        {
+            return Regex.IsMatch(path ?? "", @"(?i)\.(zip|rar|7z|tar|gz|bz2|xz|zst|tgz|tbz2|txz|001|iso|cab|wim|arj|lzh|r00|z01)$");
         }
 
         void RemoveGroup()
@@ -799,12 +811,20 @@ namespace ZipEasy
                 MessageBox.Show("같은 상위 폴더의 항목을 선택하세요.");
                 return;
             }
-            string fmt = quick ?? format, name = System.IO.Path.GetFileNameWithoutExtension(files[0]);
+            // 기본 이름: 한 개면 그 이름(폴더는 이름 전체), 여러 개면 들어 있는 폴더 이름 (반디집과 같은 방식)
+            string fmt = quick ?? format, name;
+            if (files.Length == 1) name = Directory.Exists(files[0]) ? System.IO.Path.GetFileName(files[0].TrimEnd('\\')) : System.IO.Path.GetFileNameWithoutExtension(files[0]);
+            else name = System.IO.Path.GetFileName(parent.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(name) || !Core.Safe(name)) name = "압축파일";
+            long knownBytes = files.Where(File.Exists).Sum(f => new FileInfo(f).Length);
+            int folderCount = files.Count(Directory.Exists);
+            string summary = files.Length + "개 항목" + (folderCount > 0 ? " (폴더 " + folderCount + "개 포함)" : "") + " · " + Core.Size(knownBytes) + (folderCount > 0 ? " + 폴더 내용" : "");
             string output = dest.Text.Trim().Length > 0 ? dest.Text.Trim() : parent, pw = "", volume = "";
             int lv = level;
-            using (var dlg = new Form { Text = "압축 옵션", Size = Ui.Size(470, 330), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+            using (var dlg = new Form { Text = "압축 옵션", Size = Ui.Size(480, 310), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false })
             {
-                var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = Ui.Pad(12) };
+                var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 8, Padding = Ui.Pad(12) };
+                for (int r = 0; r < 8; r++) panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(115)));
                 panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 var nm = new TextBox { Text = name, Dock = DockStyle.Fill };
@@ -813,16 +833,26 @@ namespace ZipEasy
                 var ou = new TextBox { Text = output, Dock = DockStyle.Fill };
                 var pa = new TextBox { UseSystemPasswordChar = true, Dock = DockStyle.Fill };
                 var vo = new TextBox { Dock = DockStyle.Fill };
-                Field(panel, 0, "파일 이름", nm);
-                Field(panel, 1, "형식", fo);
-                Field(panel, 2, "압축 수준", le);
-                Field(panel, 3, "저장 폴더", ou);
-                Field(panel, 4, "암호 (선택)", pa);
-                Field(panel, 5, "분할 (예: 500m)", vo);
-                var ok = new Button { Text = "압축 시작", DialogResult = DialogResult.OK, Dock = DockStyle.Fill };
-                panel.Controls.Add(ok, 1, 6);
+                var info = new Label { Text = "압축할 것: " + summary, AutoSize = true, ForeColor = SystemColors.GrayText, Margin = Ui.Pad(0, 0, 0, 8) };
+                panel.Controls.Add(info, 0, 0);
+                panel.SetColumnSpan(info, 2);
+                Field(panel, 1, "파일 이름", nm);
+                Field(panel, 2, "형식", fo);
+                Field(panel, 3, "압축 수준", le);
+                Field(panel, 4, "저장 폴더", ou);
+                Field(panel, 5, "암호 (선택)", pa);
+                Field(panel, 6, "분할 (예: 500m)", vo);
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Margin = Ui.Pad(0, 10, 0, 0) };
+                var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = Ui.Size(80, 30) };
+                var ok = new Button { Text = "압축 시작", DialogResult = DialogResult.OK, AutoSize = true, MinimumSize = Ui.Size(100, 30) };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(ok);
+                panel.Controls.Add(buttons, 0, 7);
+                panel.SetColumnSpan(buttons, 2);
                 dlg.Controls.Add(panel);
                 dlg.AcceptButton = ok;
+                dlg.CancelButton = cancel; // Esc로 닫기
+                dlg.Shown += (s, e) => { nm.Focus(); nm.SelectAll(); };
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 name = nm.Text.Trim();
                 fmt = fo.Text;
@@ -846,6 +876,7 @@ namespace ZipEasy
             }
 
             bool canceled = false;
+            string made = null;
             SetBusy(true);
             state.Text = "압축 중";
             var token = cts.Token;
@@ -868,12 +899,13 @@ namespace ZipEasy
                         int i = 2;
                         while (File.Exists(final) || Directory.Exists(final) || Directory.EnumerateFiles(output, System.IO.Path.GetFileName(final) + ".*").Any())
                             final = System.IO.Path.Combine(output, name + " (" + (i++) + ")." + fmt);
-                        if (volume.Length == 0) File.Move(stage, final);
+                        if (volume.Length == 0) { File.Move(stage, final); made = final; }
                         else
                         {
-                            var parts = Directory.EnumerateFiles(output, System.IO.Path.GetFileName(stage) + ".*").ToArray();
+                            var parts = Directory.EnumerateFiles(output, System.IO.Path.GetFileName(stage) + ".*").OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
                             if (parts.Length == 0) throw new IOException("분할 결과 없음");
                             foreach (var part in parts) File.Move(part, final + part.Substring(stage.Length));
+                            made = final + parts[0].Substring(stage.Length);
                         }
                         Append("저장: " + final);
                     }
@@ -901,7 +933,11 @@ namespace ZipEasy
                 SetBusy(false);
                 if (canceled) Canceled();
             }
-            if (!canceled && auto.Checked) Close();
+            if (canceled) return;
+            // 만든 파일을 탐색기에서 선택한 채로 보여 줌 ("작업 후 폴더 열기" 설정)
+            if (openFolder.Checked && made != null && File.Exists(made))
+                try { Process.Start("explorer.exe", "/select," + Core.Q(made)); } catch (Exception ex) { Append("폴더를 열지 못했습니다: " + ex.Message); }
+            if (auto.Checked) Close();
         }
 
         /// <summary>압축 대상 전체 크기(속도 계산용). 실패하면 0을 돌려 속도만 표시하지 않습니다.</summary>
@@ -985,7 +1021,7 @@ namespace ZipEasy
                 bool desktopBefore = DesktopShortcutIsOurs();
                 var ds = new CheckBox { Checked = desktopBefore, Text = "바탕화면 바로가기", AutoSize = true, Enabled = AppInfo.RunningFromInstallDir };
                 var d = new CheckBox { Checked = dark, Text = "다크 모드", AutoSize = true };
-                var o = new CheckBox { Checked = openFolder.Checked, Text = "압축 해제 후 폴더 열기", AutoSize = true };
+                var o = new CheckBox { Checked = openFolder.Checked, Text = "작업 후 폴더 열기 (압축 해제·압축)", AutoSize = true };
                 var a = new CheckBox { Checked = auto.Checked, Text = "성공 시 창 닫기", AutoSize = true };
                 var co = Combo(new[] { "이름 변경", "건너뛰기" }, conflict == 1 ? "건너뛰기" : "이름 변경");
                 panel.Controls.Add(d, 1, 0);
