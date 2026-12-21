@@ -11,30 +11,30 @@ namespace ZipEasy
     sealed class SetupForm : Form
     {
         readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
-        readonly Button main = new Button { AutoSize = true, Height = 32, MinimumSize = new Size(120, 32) };
-        readonly Button close = new Button { Text = "닫기", AutoSize = true, Height = 32, MinimumSize = new Size(90, 32) };
-        readonly CheckBox desktop = new CheckBox { Text = "바탕화면에 바로가기 만들기", AutoSize = true, Margin = new Padding(0, 8, 12, 0) };
+        readonly Button main = new Button { AutoSize = true, Height = Ui.S(32), MinimumSize = Ui.Size(120, 32) };
+        readonly Button close = new Button { Text = "닫기", AutoSize = true, Height = Ui.S(32), MinimumSize = Ui.Size(90, 32) };
+        readonly CheckBox desktop = new CheckBox { Text = "바탕화면에 바로가기 만들기", AutoSize = true, Margin = Ui.Pad(0, 8, 12, 0) };
         bool done, busy;
 
         public SetupForm()
         {
             Text = "ZipEasy " + AppInfo.Version + " 설치";
-            Size = new Size(620, 430);
-            MinimumSize = new Size(520, 360);
+            Size = Ui.Size(620, 430);
+            MinimumSize = Ui.Size(520, 360);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("맑은 고딕", 9);
             try { Icon = Icon.ExtractAssociatedIcon(AppInfo.SelfPath); } catch { }
 
             string installed = AppInfo.InstalledVersion();
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = Ui.Pad(12) };
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(46)));
 
             var info = new Label
             {
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 8),
+                Margin = Ui.Pad(0, 0, 0, 8),
                 Text = "설치 위치: " + AppInfo.InstallDir +
                        "\r\n설치된 버전: " + (installed ?? "없음") + "   →   이번 버전: " + AppInfo.Version +
                        "\r\n포함된 압축 엔진: 7-Zip " + AppInfo.EngineVersion + " 공식 x64 (별도 다운로드 없음)" +
@@ -46,7 +46,7 @@ namespace ZipEasy
             layout.Controls.Add(log, 0, 1);
 
             main.Text = installed == null ? "설치" : (installed == AppInfo.Version ? "다시 설치 (복구)" : "업데이트");
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = Ui.Pad(0, 6, 0, 0) };
             buttons.Controls.Add(close);
             buttons.Controls.Add(main);
             buttons.Controls.Add(desktop);

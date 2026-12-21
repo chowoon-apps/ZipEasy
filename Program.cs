@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
@@ -33,6 +34,14 @@ namespace ZipEasy
                     return 0;
                 }
 
+                // 개발·검증용: 여러 실행분이 경로를 한 곳으로 모으는지 확인 (ZipEasy.exe --collect-test <동작> <경로> <결과 파일>)
+                if (args.Length >= 4 && args[0] == "--collect-test")
+                {
+                    var r = Collector.Gather(args[1], args[2]);
+                    File.WriteAllLines(args[3], r == null ? new[] { "SENT" } : r.ToArray(), Encoding.UTF8);
+                    return 0;
+                }
+
                 // 제거: Windows 설정/Geek Uninstaller의 UninstallString 또는 환경설정의 제거 버튼
                 if (args.Length >= 1 && args[0] == "--uninstall")
                 {
@@ -57,9 +66,23 @@ namespace ZipEasy
                 }
                 else Updater.CleanupLeftovers();
 
+                // 탐색기에서 여러 항목을 골라 [ZipEasy 압축하기]: 먼저 뜬 실행분이 경로를 모아 압축 창 하나로 묶음
+                List<string> gathered = null;
+                string openPath = null, action = null;
+                for (int i = 0; i + 1 < args.Length; i++)
+                {
+                    if (args[i] == "-Open") openPath = args[i + 1];
+                    else if (args[i] == "-Action") action = args[i + 1];
+                }
+                if (openPath != null && (action == "compress" || action == "zip" || action == "7z"))
+                {
+                    gathered = Collector.Gather(action, openPath);
+                    if (gathered == null) return 0; // 경로를 다른 ZipEasy 창에 넘김
+                }
+
                 // 설치된 프로그램: 엔진이 없거나 손상됐으면 내장 엔진으로 복구 후 실행
                 try { Payload.EnsureEngine(Core.Root); } catch { }
-                Application.Run(new MainForm(args) { UpdatedFrom = updatedFrom });
+                Application.Run(new MainForm(args) { UpdatedFrom = updatedFrom, ExtraPaths = gathered });
                 return 0;
             }
             catch (Exception e)

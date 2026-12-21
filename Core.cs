@@ -13,7 +13,7 @@ namespace ZipEasy
     sealed class Entry
     {
         public string Path, Date;
-        public bool Folder;
+        public bool Folder, Encrypted;
         public long Size, Packed;
     }
 
@@ -181,6 +181,7 @@ namespace ZipEasy
                     if (line.StartsWith("Size = ") && long.TryParse(line.Substring(7), out n)) e.Size = n;
                     else if (line.StartsWith("Packed Size = ") && long.TryParse(line.Substring(14), out n)) e.Packed = n;
                     else if (line.StartsWith("Modified = ")) e.Date = line.Substring(11);
+                    else if (line == "Encrypted = +") e.Encrypted = true;
                     else if (line == "Folder = +" || (line.StartsWith("Attributes = ") && line.Substring(13).StartsWith("D"))) e.Folder = true;
 
                     if (validate && Regex.IsMatch(line, @"^(Symbolic Link|Hard Link) = .+|^Attributes = .*\bl[rwx-]{9}\b", RegexOptions.IgnoreCase))
@@ -281,11 +282,35 @@ namespace ZipEasy
             flush(true);
         }
 
-        public static string Unique(string dir, string name)
+        static readonly Regex DoubleExt = new Regex(@"\.tar\.(gz|bz2|xz|zst)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// 겹치지 않는 이름을 만듭니다. 파일은 확장자 앞에 번호를 넣고(a.zip → a (2).zip, a.tar.gz → a (2).tar.gz),
+        /// 폴더는 뒤에 붙입니다(사진 → 사진 (2)). 0.4.3까지는 파일도 a.zip (2)처럼 붙어 확장자가 깨졌습니다.
+        /// </summary>
+        public static string Unique(string dir, string name, bool isFile = false)
         {
             string f = System.IO.Path.Combine(dir, name);
-            for (int i = 2; File.Exists(f) || Directory.Exists(f); i++) f = System.IO.Path.Combine(dir, name + " (" + i + ")");
-            return f;
+            if (!File.Exists(f) && !Directory.Exists(f)) return f;
+            string stem = name, ext = "";
+            if (isFile)
+            {
+                var m = DoubleExt.Match(name);
+                ext = m.Success ? m.Value : System.IO.Path.GetExtension(name);
+                if (ext.Length > 0 && ext.Length < name.Length) stem = name.Substring(0, name.Length - ext.Length);
+                else ext = "";
+            }
+            for (int i = 2; ; i++)
+            {
+                f = System.IO.Path.Combine(dir, stem + " (" + i + ")" + ext);
+                if (!File.Exists(f) && !Directory.Exists(f)) return f;
+            }
+        }
+
+        /// <summary>7-Zip 오류가 암호 문제(암호 없음·틀림)인지 판단합니다. ZIP·7z 모두 "Wrong password" 문구를 냅니다.</summary>
+        public static bool IsPasswordError(Exception ex)
+        {
+            return ex != null && Regex.IsMatch(ex.Message, @"Wrong password|encrypted archive", RegexOptions.IgnoreCase);
         }
 
         public static void NoReparse(string dir)

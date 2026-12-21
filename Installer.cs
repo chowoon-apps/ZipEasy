@@ -15,7 +15,7 @@ namespace ZipEasy
     /// <summary>고정 설치 경로와 버전 정보.</summary>
     static class AppInfo
     {
-        public const string Version = "0.4.3";
+        public const string Version = "0.4.4";
         public const string EngineVersion = "26.06";
         public static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ZipEasy");
         public static readonly string InstalledExe = Path.Combine(InstallDir, "ZipEasy.exe");
@@ -200,12 +200,13 @@ namespace ZipEasy
         public static void RegisterMenu(string exe)
         {
             string icon = "\"" + exe + "\",0";
-            Action<string, string, string, string> verb = (parent, id, label, action) =>
+            // model: Single = 한 개 선택일 때만 표시(압축 풀기), Player = 여러 개 선택해도 표시(압축하기, Collector가 한 창으로 묶음)
+            Action<string, string, string, string, string> verb = (parent, id, label, action, model) =>
             {
                 string key = parent + "\\" + id;
                 Set(key, "", label);
                 Set(key, "Icon", icon);
-                Set(key, "MultiSelectModel", "Single");
+                Set(key, "MultiSelectModel", model);
                 Set(key + @"\command", "", "\"" + exe + "\" -Open \"%1\" -Action " + action);
             };
             foreach (string ext in AppInfo.Extensions)
@@ -217,11 +218,11 @@ namespace ZipEasy
                 Set(key, "MUIVerb", "ZipEasy");
                 Set(key, "SubCommands", "");
                 Set(key, "Icon", icon);
-                verb(key + @"\shell", "01Open", "압축파일 열기", "list");
-                verb(key + @"\shell", "02Smart", "알아서 풀기", "smart");
-                verb(key + @"\shell", "03Here", "여기에 풀기", "here");
-                verb(key + @"\shell", "04Named", "이름 폴더에 풀기", "extract");
-                verb(key + @"\shell", "05Test", "압축파일 검사", "test");
+                verb(key + @"\shell", "01Open", "압축파일 열기", "list", "Single");
+                verb(key + @"\shell", "02Smart", "알아서 풀기", "smart", "Single");
+                verb(key + @"\shell", "03Here", "여기에 풀기", "here", "Single");
+                verb(key + @"\shell", "04Named", "이름 폴더에 풀기", "extract", "Single");
+                verb(key + @"\shell", "05Test", "압축파일 검사", "test", "Single");
             }
             foreach (string type in new[] { "*", "Directory" })
             {
@@ -230,9 +231,10 @@ namespace ZipEasy
                 Set(key, "MUIVerb", "ZipEasy 압축하기");
                 Set(key, "SubCommands", "");
                 Set(key, "Icon", icon);
-                verb(key + @"\shell", "01Options", "압축 옵션 선택", "compress");
-                verb(key + @"\shell", "02ZIP", "ZIP 형식으로 압축", "zip");
-                verb(key + @"\shell", "03Seven", "7Z 형식으로 압축", "7z");
+                Set(key, "MultiSelectModel", "Player");
+                verb(key + @"\shell", "01Options", "압축 옵션 선택", "compress", "Player");
+                verb(key + @"\shell", "02ZIP", "ZIP 형식으로 압축", "zip", "Player");
+                verb(key + @"\shell", "03Seven", "7Z 형식으로 압축", "7z", "Player");
             }
         }
 

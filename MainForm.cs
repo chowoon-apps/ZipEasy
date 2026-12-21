@@ -30,6 +30,8 @@ namespace ZipEasy
         CancellationTokenSource cts;
         /// <summary>업데이트로 시작된 경우 이전 프로세스 번호(0이면 일반 실행).</summary>
         public int UpdatedFrom;
+        /// <summary>탐색기에서 여러 항목을 골라 압축할 때 함께 넘어온 경로들.</summary>
+        public List<string> ExtraPaths;
         bool skipSave;
         // 진행 속도 계산용: 현재 단계의 기준 바이트(압축파일 크기 또는 압축 대상 크기)와 단계 시작 시각
         long stepBytes;
@@ -45,16 +47,16 @@ namespace ZipEasy
         readonly Label pathLabel = new Label { AutoEllipsis = true, Dock = DockStyle.Fill };
         readonly Label volumeLabel = new Label { AutoEllipsis = true, Dock = DockStyle.Fill };
         readonly ProgressBar bar = new ProgressBar { Dock = DockStyle.Fill };
-        readonly SplitContainer split = new SplitContainer { Orientation = Orientation.Horizontal, Dock = DockStyle.Fill, Size = new Size(800, 400), SplitterDistance = 115, Panel1MinSize = 64, Panel2MinSize = 120 };
-        readonly TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, Padding = new Padding(10) };
+        readonly SplitContainer split = new SplitContainer { Orientation = Orientation.Horizontal, Dock = DockStyle.Fill, Size = Ui.Size(800, 400), SplitterDistance = Ui.S(115), Panel1MinSize = Ui.S(64), Panel2MinSize = Ui.S(120) };
+        readonly TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, Padding = Ui.Pad(10) };
         readonly List<Control> locked = new List<Control>();
-        readonly Button cancelButton = new Button { Text = "작업 취소", AutoSize = true, Height = 30, Margin = new Padding(14, 2, 2, 2), Enabled = false };
+        readonly Button cancelButton = new Button { Text = "작업 취소", AutoSize = true, Height = Ui.S(30), Margin = Ui.Pad(14, 2, 2, 2), Enabled = false };
 
         public MainForm(string[] args)
         {
             Text = "ZipEasy " + AppInfo.Version + " | 압축 관리자";
-            Size = new Size(1010, 790);
-            MinimumSize = new Size(760, 600);
+            Size = Ui.Size(1010, 790);
+            MinimumSize = Ui.Size(760, 600);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("맑은 고딕", 9);
             try { Icon = Icon.ExtractAssociatedIcon(AppInfo.SelfPath); } catch { }
@@ -62,7 +64,7 @@ namespace ZipEasy
 
             Controls.Add(layout);
             foreach (var h in new[] { 40, 23, -1, 34, 32, 42, 24, 20, 0 })
-                layout.RowStyles.Add(h < 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
+                layout.RowStyles.Add(h < 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, Ui.S(h)));
 
             // 1행: 도구 모음
             var toolbar = Flow();
@@ -84,19 +86,19 @@ namespace ZipEasy
             view.MultiSelect = true;
             split.Panel1.Controls.Add(queue);
             var lower = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-            lower.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+            lower.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(35)));
             lower.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var nav = Flow();
             AddButton(nav, "상위 폴더", () => Up());
             AddButton(nav, "선택 풀기", () => Selected(false));
             AddButton(nav, "선택 제거", () => RemoveGroup());
             AddButton(nav, "전체 비우기", () => Clear());
-            nav.Controls.Add(new Label { Text = "검색", AutoSize = true, Margin = new Padding(5, 8, 2, 0) });
-            search.Width = 130;
+            nav.Controls.Add(new Label { Text = "검색", AutoSize = true, Margin = Ui.Pad(5, 8, 2, 0) });
+            search.Width = Ui.S(130);
             nav.Controls.Add(search);
             nav.Controls.Add(pathLabel);
-            pathLabel.Width = 180;
-            pathLabel.Height = 25;
+            pathLabel.Width = Ui.S(180);
+            pathLabel.Height = Ui.S(25);
             pathLabel.Dock = DockStyle.None;
             lower.Controls.Add(nav, 0, 0);
             lower.Controls.Add(view, 0, 1);
@@ -105,9 +107,9 @@ namespace ZipEasy
 
             // 4행: 저장 위치
             var save = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3 };
-            save.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 75));
+            save.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(75)));
             save.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            save.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+            save.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(100)));
             save.Controls.Add(new Label { Text = "저장 위치", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
             dest.Dock = DockStyle.Fill;
             save.Controls.Add(dest, 1, 0);
@@ -119,9 +121,9 @@ namespace ZipEasy
 
             // 5행: 암호와 옵션
             var options = Flow();
-            options.Controls.Add(new Label { Text = "암호 (필요 시)", AutoSize = true, Margin = new Padding(0, 6, 5, 0) });
+            options.Controls.Add(new Label { Text = "암호 (필요 시)", AutoSize = true, Margin = Ui.Pad(0, 6, 5, 0) });
             pass.UseSystemPasswordChar = true;
-            pass.Width = 150;
+            pass.Width = Ui.S(150);
             options.Controls.Add(pass);
             options.Controls.Add(openFolder);
             options.Controls.Add(auto);
@@ -207,7 +209,7 @@ namespace ZipEasy
                     int oldPid = UpdatedFrom;
                     var finishing = Task.Run(() => Updater.FinishAfterUpdate(oldPid, Append));
                 }
-                try { split.SplitterDistance = Math.Max(64, Math.Min(prefs.GetInt("queueHeight", 115), split.Height - 125)); } catch { }
+                try { split.SplitterDistance = Math.Max(Ui.S(64), Math.Min(prefs.GetInt("queueHeight", Ui.S(115)), split.Height - Ui.S(125))); } catch { }
                 if (!File.Exists(Core.Engine) || !File.Exists(System.IO.Path.Combine(Core.Root, "engine", "7z.dll")))
                 {
                     MessageBox.Show("압축 엔진이 없습니다. 다운로드한 ZipEasy.exe를 다시 실행해 [다시 설치 (복구)]를 선택하세요.");
@@ -223,6 +225,7 @@ namespace ZipEasy
                 if (p != null)
                 {
                     AddPaths(new[] { p }, false);
+                    if (ExtraPaths != null && ExtraPaths.Count > 1) AddPaths(ExtraPaths, false);
                     if (action == "compress" || action == "zip" || action == "7z") Compress(action == "compress" ? null : action);
                     else if (action == "list") await OpenArchive(groups.Count > 0 ? groups[0].First : p);
                     else Work(action, null);
@@ -233,12 +236,12 @@ namespace ZipEasy
         // ───────────────────────── 화면 도우미 ─────────────────────────
         FlowLayoutPanel Flow()
         {
-            return new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true, Margin = new Padding(0) };
+            return new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true, Margin = Ui.Pad(0) };
         }
 
         void AddButton(Control parent, string text, Action call)
         {
-            var b = new Button { Text = text, AutoSize = true, Height = 30, Margin = new Padding(2) };
+            var b = new Button { Text = text, AutoSize = true, Height = Ui.S(30), Margin = Ui.Pad(2) };
             b.Click += (s, e) => { try { call(); } catch (Exception ex) { Error(ex); } };
             parent.Controls.Add(b);
             locked.Add(b);
@@ -251,7 +254,7 @@ namespace ZipEasy
             lv.FullRowSelect = true;
             lv.HideSelection = false;
             lv.ShowItemToolTips = true;
-            for (int i = 0; i < headers.Length; i++) lv.Columns.Add(headers[i], widths[i]);
+            for (int i = 0; i < headers.Length; i++) lv.Columns.Add(headers[i], Ui.S(widths[i]));
         }
 
         void Sort(ListView lv, int col)
@@ -361,7 +364,7 @@ namespace ZipEasy
         string[] Common(string p, string password, string cp)
         {
             var a = new List<string> { "-sccUTF-8" };
-            if (password.Length > 0) a.Add("-p" + password);
+            a.Add("-p" + password); // 비어 있어도 넘겨야 7-Zip이 입력을 기다리지 않고 "Wrong password"로 끝냅니다
             if (Regex.IsMatch(p, @"(?i)\.zip(?:\.001)?$") && Regex.IsMatch(cp, @"^(65001|949|932|936|950)$")) a.Add("-mcp=" + cp);
             return a.ToArray();
         }
@@ -437,7 +440,7 @@ namespace ZipEasy
             state.Text = "실패 - 상세 로그 확인";
             bar.Value = 0;
             log.AppendText(ex.Message + Environment.NewLine);
-            layout.RowStyles[8].Height = 120;
+            layout.RowStyles[8].Height = Ui.S(120);
             MessageBox.Show(ex.Message, "ZipEasy", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
@@ -449,7 +452,7 @@ namespace ZipEasy
 
         void ToggleLog()
         {
-            layout.RowStyles[8].Height = layout.RowStyles[8].Height == 0 ? 120 : 0;
+            layout.RowStyles[8].Height = layout.RowStyles[8].Height == 0 ? Ui.S(120) : 0;
         }
 
         // ───────────────────────── 내부 목록 ─────────────────────────
@@ -467,7 +470,22 @@ namespace ZipEasy
                 SetBusy(true);
                 state.Text = "내부 목록 확인 중";
                 var token = cts.Token;
-                var data = await Task.Run(() => Core.Parse(Core.Run(new[] { "l", "-slt" }.Concat(Common(p, pw, cp)).Concat(new[] { "--", p }), System.IO.Path.GetDirectoryName(p), null, Append, token).Output, false));
+                List<Entry> data = null;
+                for (int attempt = 0; data == null; attempt++)
+                {
+                    try
+                    {
+                        string pwNow = pw;
+                        data = await Task.Run(() => Core.Parse(Core.Run(new[] { "l", "-slt" }.Concat(Common(p, pwNow, cp)).Concat(new[] { "--", p }), System.IO.Path.GetDirectoryName(p), null, Append, token).Output, false));
+                    }
+                    catch (IOException ex) when (Core.IsPasswordError(ex) && attempt < 5)
+                    {
+                        // 목록까지 암호로 잠긴 7z(헤더 암호화): 암호를 받아 다시 엽니다.
+                        string asked = AskPassword(p, pw.Length > 0);
+                        if (asked == null) throw new IOException("목록까지 암호로 잠긴 압축파일입니다. 암호 입력을 취소했습니다.");
+                        pw = asked;
+                    }
+                }
                 entries = data;
                 active = p;
                 folder = "";
@@ -577,6 +595,10 @@ namespace ZipEasy
                     {
                         if (token.IsCancellationRequested) { canceled = true; break; }
                         string stage = null, previewDir = null;
+                        int attempt = 0;
+                        while (true)
+                        {
+                        stage = null; previewDir = null;
                         try
                         {
                             var g = Core.Discover(target);
@@ -588,10 +610,18 @@ namespace ZipEasy
                                 BeginStep(g.Bytes);
                                 Core.Run(new[] { "t", "-bsp1" }.Concat(common).Concat(new[] { "--", g.First }), parent, UpdateProgress, Append, token);
                                 Append("검사 성공: " + g.First);
-                                continue;
+                                break;
                             }
                             var listing = Core.Run(new[] { "l", "-slt" }.Concat(common).Concat(new[] { "--", g.First }), parent, null, Append, token);
-                            Core.Parse(listing.Output, true);
+                            var parsed = Core.Parse(listing.Output, true);
+                            if (pw.Length == 0 && parsed.Any(x => x.Encrypted))
+                            {
+                                // 목록은 보이지만 파일에 암호가 걸린 경우: 풀기 전에 미리 묻습니다.
+                                string asked = AskPassword(g.First, false);
+                                if (asked == null) throw new IOException("암호가 걸린 압축파일입니다. 암호 입력을 취소했습니다.");
+                                pw = asked;
+                                common = Common(g.First, pw, cp);
+                            }
                             string output = preview
                                 ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZipEasy-preview-" + Guid.NewGuid().ToString("N"))
                                 : (destination.Length > 0 ? destination : parent);
@@ -630,7 +660,7 @@ namespace ZipEasy
                                     if (File.Exists(outFile) || Directory.Exists(outFile))
                                     {
                                         if (policy == 1) { Append("건너뜀: " + outFile); continue; }
-                                        outFile = Core.Unique(output, name);
+                                        outFile = Core.Unique(output, name, File.Exists(item));
                                     }
                                     if (Directory.Exists(item)) Directory.Move(item, outFile); else File.Move(item, outFile);
                                 }
@@ -653,6 +683,7 @@ namespace ZipEasy
                                 stage = null;
                             }
                             Append("해제 완료: " + result);
+                            break;
                         }
                         catch (OperationCanceledException)
                         {
@@ -668,9 +699,28 @@ namespace ZipEasy
                         }
                         catch (Exception ex)
                         {
-                            failures.Add(target + ": " + ex.Message);
+                            if (Core.IsPasswordError(ex) && attempt < 5 && !token.IsCancellationRequested)
+                            {
+                                // 암호가 없거나 틀림: 미완성 임시 결과를 정리하고 다시 묻습니다.
+                                if (stage != null && !Core.DeleteOwnStage(stage)) Append("임시 결과를 정리하지 못했습니다: " + stage);
+                                if (previewDir != null) try { Directory.Delete(previewDir); } catch { }
+                                string asked = AskPassword(target, pw.Length > 0);
+                                if (asked != null)
+                                {
+                                    pw = asked;
+                                    attempt++;
+                                    Append("새 암호로 다시 시도합니다: " + target);
+                                    continue;
+                                }
+                                failures.Add(target + ": 암호 입력을 취소했습니다.");
+                                break;
+                            }
+                            failures.Add(target + ": " + (Core.IsPasswordError(ex) ? "암호가 맞지 않습니다." : ex.Message));
                             if (stage != null) Append("검토용 임시 결과: " + stage);
+                            break;
                         }
+                        }
+                        if (canceled) break;
                     }
                     return result;
                 });
@@ -700,6 +750,44 @@ namespace ZipEasy
             }
         }
 
+        /// <summary>
+        /// 암호 입력 창. 작업 스레드에서 불러도 화면 스레드에서 띄웁니다. 취소하면 null.
+        /// 입력한 암호는 화면의 [암호] 칸에도 넣어 다음 작업에 다시 쓰이게 합니다(저장 파일에는 기록하지 않음).
+        /// </summary>
+        string AskPassword(string archive, bool wrong)
+        {
+            if (InvokeRequired) return (string)Invoke((Func<string>)(() => AskPassword(archive, wrong)));
+            using (var dlg = new Form { Text = "암호 입력", Size = Ui.Size(440, 210), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false })
+            {
+                var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = Ui.Pad(12) };
+                panel.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    MaximumSize = new Size(Ui.S(400), 0),
+                    Text = (wrong ? "암호가 맞지 않습니다. 다시 입력하세요." : "암호가 걸린 압축파일입니다. 암호를 입력하세요.") + "\r\n" + System.IO.Path.GetFileName(archive),
+                    ForeColor = wrong ? Color.Firebrick : SystemColors.ControlText
+                }, 0, 0);
+                var box = new TextBox { UseSystemPasswordChar = true, Dock = DockStyle.Fill, Margin = Ui.Pad(0, 8, 0, 4) };
+                panel.Controls.Add(box, 0, 1);
+                var show = new CheckBox { Text = "암호 보기", AutoSize = true };
+                show.CheckedChanged += (s, e) => box.UseSystemPasswordChar = !show.Checked;
+                panel.Controls.Add(show, 0, 2);
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
+                var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, AutoSize = true };
+                var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, AutoSize = true };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(ok);
+                panel.Controls.Add(buttons, 0, 3);
+                dlg.Controls.Add(panel);
+                dlg.AcceptButton = ok;
+                dlg.CancelButton = cancel;
+                dlg.Shown += (s, e) => box.Focus();
+                if (dlg.ShowDialog(this) != DialogResult.OK || box.Text.Length == 0) return null;
+                pass.Text = box.Text;
+                return box.Text;
+            }
+        }
+
         // ───────────────────────── 압축 생성 ─────────────────────────
         async void Compress(string quick)
         {
@@ -714,10 +802,10 @@ namespace ZipEasy
             string fmt = quick ?? format, name = System.IO.Path.GetFileNameWithoutExtension(files[0]);
             string output = dest.Text.Trim().Length > 0 ? dest.Text.Trim() : parent, pw = "", volume = "";
             int lv = level;
-            using (var dlg = new Form { Text = "압축 옵션", Size = new Size(470, 330), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+            using (var dlg = new Form { Text = "압축 옵션", Size = Ui.Size(470, 330), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
             {
-                var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new Padding(12) };
-                panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
+                var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = Ui.Pad(12) };
+                panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(115)));
                 panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 var nm = new TextBox { Text = name, Dock = DockStyle.Fill };
                 var fo = Combo(new[] { "zip", "7z", "tar" }, fmt);
@@ -888,12 +976,14 @@ namespace ZipEasy
         // ───────────────────────── 환경설정 ─────────────────────────
         void Settings()
         {
-            using (var f = new Form { Text = "ZipEasy 환경설정", Size = new Size(650, 480), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false })
+            using (var f = new Form { Text = "ZipEasy 환경설정", Size = Ui.Size(650, 480), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false })
             {
                 var tabs = new TabControl { Dock = DockStyle.Fill };
 
                 var gen = new TabPage("일반 / 압축 해제");
-                var panel = new TableLayoutPanel { Dock = DockStyle.Top, Height = 180, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
+                var panel = new TableLayoutPanel { Dock = DockStyle.Top, Height = Ui.S(215), ColumnCount = 2, RowCount = 5, Padding = Ui.Pad(12) };
+                bool desktopBefore = DesktopShortcutIsOurs();
+                var ds = new CheckBox { Checked = desktopBefore, Text = "바탕화면 바로가기", AutoSize = true, Enabled = AppInfo.RunningFromInstallDir };
                 var d = new CheckBox { Checked = dark, Text = "다크 모드", AutoSize = true };
                 var o = new CheckBox { Checked = openFolder.Checked, Text = "압축 해제 후 폴더 열기", AutoSize = true };
                 var a = new CheckBox { Checked = auto.Checked, Text = "성공 시 창 닫기", AutoSize = true };
@@ -902,11 +992,12 @@ namespace ZipEasy
                 panel.Controls.Add(o, 1, 1);
                 panel.Controls.Add(a, 1, 2);
                 Field(panel, 3, "중복 파일", co);
+                panel.Controls.Add(ds, 1, 4);
                 gen.Controls.Add(panel);
                 tabs.TabPages.Add(gen);
 
                 var comp = new TabPage("압축");
-                var pp = new TableLayoutPanel { Dock = DockStyle.Top, Height = 100, ColumnCount = 2, RowCount = 2, Padding = new Padding(12) };
+                var pp = new TableLayoutPanel { Dock = DockStyle.Top, Height = Ui.S(100), ColumnCount = 2, RowCount = 2, Padding = Ui.Pad(12) };
                 var fo = Combo(new[] { "zip", "7z", "tar" }, format);
                 var le = Combo(new[] { "0", "1", "3", "5", "7", "9" }, level.ToString());
                 Field(pp, 0, "기본 형식", fo);
@@ -916,7 +1007,7 @@ namespace ZipEasy
 
                 var advanced = new TabPage("고급");
                 var cp = Combo(new[] { "자동", "65001", "949", "932", "936", "950" }, codepage);
-                var ap = new TableLayoutPanel { Dock = DockStyle.Top, Height = 50, ColumnCount = 2, RowCount = 1, Padding = new Padding(12) };
+                var ap = new TableLayoutPanel { Dock = DockStyle.Top, Height = Ui.S(50), ColumnCount = 2, RowCount = 1, Padding = Ui.Pad(12) };
                 Field(ap, 0, "ZIP 파일명 코드페이지", cp);
                 advanced.Controls.Add(ap);
                 tabs.TabPages.Add(advanced);
@@ -927,7 +1018,7 @@ namespace ZipEasy
                 InitList(lv, new[] { "확장자", "현재 기본 앱" }, new[] { 100, 370 });
                 var tools = Flow();
                 tools.Dock = DockStyle.Bottom;
-                tools.Height = 38;
+                tools.Height = Ui.S(38);
                 var unlinked = new CheckBox { Text = "미연결만", AutoSize = true };
                 string exePath = AppInfo.InstalledExe;
                 Action refresh = () =>
@@ -993,7 +1084,7 @@ namespace ZipEasy
 
                 var bottom = Flow();
                 bottom.Dock = DockStyle.Bottom;
-                bottom.Height = 40;
+                bottom.Height = Ui.S(40);
                 var apply = new Button { Text = "적용", DialogResult = DialogResult.OK };
                 var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel };
                 bottom.Controls.Add(apply);
@@ -1009,6 +1100,15 @@ namespace ZipEasy
                     openFolder.Checked = o.Checked;
                     auto.Checked = a.Checked;
                     conflict = co.SelectedIndex;
+                    if (ds.Enabled && ds.Checked != desktopBefore)
+                    {
+                        try
+                        {
+                            if (ds.Checked) Shortcuts.Create(Shortcuts.DesktopPath, AppInfo.InstalledExe);
+                            else Shortcuts.RemoveIfOurs(Shortcuts.DesktopPath, AppInfo.InstalledExe);
+                        }
+                        catch (Exception ex) { MessageBox.Show("바탕화면 바로가기를 바꾸지 못했습니다: " + ex.Message, "ZipEasy"); }
+                    }
                     format = fo.Text;
                     level = int.Parse(le.Text);
                     codepage = cp.Text;
@@ -1104,6 +1204,16 @@ namespace ZipEasy
             Close();
         }
 
+        static bool DesktopShortcutIsOurs()
+        {
+            try
+            {
+                return File.Exists(Shortcuts.DesktopPath) &&
+                       string.Equals(Path.GetFullPath(Shortcuts.ReadTarget(Shortcuts.DesktopPath)), Path.GetFullPath(AppInfo.InstalledExe), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         static string EngineVersionText()
         {
             try { return FileVersionInfo.GetVersionInfo(Core.Engine).ProductVersion ?? "?"; } catch { return "?"; }
@@ -1120,8 +1230,19 @@ namespace ZipEasy
             codepage = prefs.GetStr("codepage", "자동");
             format = prefs.GetStr("format", "zip");
             level = prefs.GetInt("level", 5);
-            Size = new Size(Math.Max(760, Math.Min(2500, prefs.GetInt("width", 1010))), Math.Max(600, Math.Min(1800, prefs.GetInt("height", 790))));
+            Size = new Size(Math.Max(Ui.S(760), Math.Min(Ui.S(2500), prefs.GetInt("width", Ui.S(1010)))), Math.Max(Ui.S(600), Math.Min(Ui.S(1800), prefs.GetInt("height", Ui.S(790)))));
             foreach (var x in prefs.GetList("recent")) if (File.Exists(x)) recent.Add(x);
+            try
+            {
+                // 작은 화면에서는 창이 화면 밖으로 넘어가지 않게 작업 영역 안으로 줄입니다.
+                var area = Screen.PrimaryScreen.WorkingArea;
+                if (Width > area.Width || Height > area.Height)
+                {
+                    MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+                    Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+                }
+            }
+            catch { }
         }
 
         void SavePrefs()
