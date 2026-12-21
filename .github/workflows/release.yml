@@ -54,12 +54,11 @@ jobs:
             $procs += Start-Process -FilePath $exe -ArgumentList "--collect-test zip `"$f`" `"$d\out$_.txt`"" -PassThru
           }
           foreach ($p in $procs) { $null = $p.Handle; if (-not $p.WaitForExit(60000)) { $p.Kill(); throw '시간 초과' } }
-          $outs = 1..6 | ForEach-Object { Get-Content "$d\out$_.txt" -Encoding utf8 }
-          $lists = 1..6 | Where-Object { (Get-Content "$d\out$_.txt" -Encoding utf8)[0] -ne 'SENT' }
+          $lists = @(1..6 | Where-Object { @(Get-Content "$d\out$_.txt" -Encoding utf8)[0] -ne 'SENT' })
           Write-Host "목록을 가진 실행분: $($lists.Count)개"
           foreach ($i in $lists) { Write-Host "--- out$i"; Get-Content "$d\out$i.txt" -Encoding utf8 }
           if ($lists.Count -ne 1) { throw "모이지 않았습니다 (목록 $($lists.Count)개)" }
-          $n = (Get-Content "$d\out$($lists[0]).txt" -Encoding utf8).Count
+          $n = @(Get-Content "$d\out$($lists[0]).txt" -Encoding utf8).Count
           if ($n -ne 6) { throw "경로 $n 개만 모였습니다" }
 
       - name: 실행 파일 보관
