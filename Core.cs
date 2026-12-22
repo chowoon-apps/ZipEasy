@@ -14,6 +14,8 @@ namespace ZipEasy
     {
         public string Path, Date;
         public bool Folder, Encrypted;
+        /// <summary>7-Zip이 이름을 알려 주지 않아(.xz, .bz2, .zst) 압축파일 이름에서 추정한 항목.</summary>
+        public bool Unnamed;
         public long Size, Packed;
     }
 
@@ -176,23 +178,50 @@ namespace ZipEasy
                 !Regex.IsMatch(p, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", RegexOptions.IgnoreCase));
         }
 
-        /// <summary>7z l -slt 출력 해석.</summary>
-        public static List<Entry> Parse(string raw, bool validate)
+        /// <summary>.tar.gz처럼 tar를 한 번 더 압축한 형식인지(분할 .001 포함) 파일 이름으로 판단합니다.</summary>
+        public static bool IsCompressedTar(string path)
+        {
+            return Regex.IsMatch(System.IO.Path.GetFileName(path ?? ""), @"(?i)\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz)(\.\d{3})?$");
+        }
+
+        /// <summary>.xz·.bz2·.zst처럼 안쪽 이름이 없는 형식에서 7-Zip이 풀 때 쓰는 이름(확장자를 뗀 이름, .tgz류는 .tar).</summary>
+        public static string InnerName(string archive)
+        {
+            string n = Regex.Replace(System.IO.Path.GetFileName(archive ?? ""), @"\.\d{3}$", "");
+            string s = Regex.IsMatch(n, @"(?i)\.(tgz|tbz2|txz)$") ? Regex.Replace(n, @"\.[^.]+$", ".tar") : System.IO.Path.GetFileNameWithoutExtension(n);
+            return Safe(s) ? s : "내용";
+        }
+
+        /// <summary>tar에 흔한 "./폴더/파일" 표기에서 맨 앞 "./"만 떼어 냅니다. 최상위 자신(".")은 빈 문자열.</summary>
+        static string TrimDot(string path)
+        {
+            while (path.StartsWith(".\\", StringComparison.Ordinal)) path = path.Substring(2);
+            return path == "." ? "" : path;
+        }
+
+        /// <summary>7z l -slt 출력 해석. archive를 주면 이름 없는 단일 파일 형식의 이름을 추정합니다.</summary>
+        public static List<Entry> Parse(string raw, bool validate, string archive = null)
         {
             var sep = Regex.Match(raw, @"(?m)^-{10,}[ \t]*\r?$");
             if (!sep.Success) throw new InvalidDataException("압축 내부 목록을 읽을 수 없습니다.");
             var list = new List<Entry>();
             Entry e = null;
+            bool root = false;
             foreach (string line in Regex.Split(raw.Substring(sep.Index + sep.Length), @"\r?\n"))
             {
                 if (line.StartsWith("Path = ", StringComparison.Ordinal))
                 {
                     if (e != null) list.Add(e);
                     e = new Entry { Path = line.Substring(7).Replace('/', '\\') };
+                    string trimmed = TrimDot(e.Path);
+                    if (trimmed.Length == 0 && e.Path.StartsWith(".")) { e = null; root = true; continue; } // tar의 최상위 폴더 자신
+                    root = false;
+                    e.Path = trimmed;
                     if (validate && !Safe(e.Path)) throw new InvalidDataException("안전하지 않은 내부 경로: " + e.Path);
                 }
-                else if (e != null)
+                else if (e != null || (!root && list.Count == 0 && archive != null && Regex.IsMatch(line, @"^(Size|Packed Size|Method) = ")))
                 {
+                    if (e == null) e = new Entry { Path = InnerName(archive), Unnamed = true };
                     long n;
                     if (line.StartsWith("Size = ") && long.TryParse(line.Substring(7), out n)) e.Size = n;
                     else if (line.StartsWith("Packed Size = ") && long.TryParse(line.Substring(14), out n)) e.Packed = n;
@@ -340,6 +369,41 @@ namespace ZipEasy
         }
 
         /// <summary>
+        /// .tar.gz 등을 푼 임시 폴더(stage)에 .tar 하나만 있으면 그 안까지 풀어 새 임시 폴더 경로를 돌려줍니다.
+        /// 안쪽 tar를 풀기 전에도 바깥 압축과 똑같이 경로·링크를 검사합니다. 풀 수 없으면(링크 포함, 위험한 경로, 손상 등)
+        /// 부분 결과를 지우고 stage를 그대로 돌려주어 .tar 파일이 남게 하며, 이유를 kept에 담습니다.
+        /// </summary>
+        public static string UnpackInnerTar(string stage, Action<long> beginStep, Action<int> progress, Action<string> log, CancellationToken cancel, out string kept)
+        {
+            kept = null;
+            var items = Directory.GetFileSystemEntries(stage);
+            if (items.Length != 1 || !File.Exists(items[0])) return stage;
+            string tar = items[0], inner = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(stage), ".zipeasy-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Parse(Run(new[] { "l", "-slt", "-ttar", "-sccUTF-8", "--", tar }, stage, null, log, cancel).Output, true);
+                Directory.CreateDirectory(inner);
+                if (beginStep != null) beginStep(new FileInfo(tar).Length);
+                Run(new[] { "x", "-ttar", "-y", "-aoa", "-bsp1", "-sccUTF-8", "-o" + inner, "--", tar }, stage, progress, log, cancel);
+                NoReparse(inner);
+                if (!Directory.EnumerateFileSystemEntries(inner).Any()) throw new IOException("안쪽 tar에 항목이 없습니다.");
+            }
+            catch (OperationCanceledException)
+            {
+                DeleteOwnStage(inner);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (!DeleteOwnStage(inner) && log != null) log("임시 결과를 정리하지 못했습니다: " + inner);
+                kept = ex.Message;
+                return stage;
+            }
+            if (!DeleteOwnStage(stage) && log != null) log("임시 결과를 정리하지 못했습니다: " + stage);
+            return inner;
+        }
+
+        /// <summary>
         /// 이 프로그램이 직접 만든 임시 폴더(.zipeasy-GUID)만 지웁니다. 링크가 하나라도 있으면 지우지 않고 보존합니다.
         /// </summary>
         public static bool DeleteOwnStage(string stage)
@@ -404,6 +468,55 @@ namespace ZipEasy
                 }
             }
             finally { try { Directory.Delete(d, true); } catch { } }
+            TarSelfTest();
+        }
+
+        /// <summary>개발용: .tar.gz/.xz/.bz2/.zst를 한 번에 풀기, 이름 없는 형식 목록, "./" 표기, 링크 포함 tar 보존을 실제 엔진으로 확인합니다.</summary>
+        static void TarSelfTest()
+        {
+            string d = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZipEasy-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(d);
+            try
+            {
+                string src = System.IO.Path.Combine(d, "자료");
+                Directory.CreateDirectory(System.IO.Path.Combine(src, "하위"));
+                File.WriteAllText(System.IO.Path.Combine(src, "가.txt"), "첫째", Encoding.UTF8);
+                File.WriteAllText(System.IO.Path.Combine(src, "하위", "나.txt"), "둘째", Encoding.UTF8);
+                Run(new[] { "a", "-ttar", "-y", "-sccUTF-8", "--", System.IO.Path.Combine(d, "t.tar"), "자료" }, d, null, null);
+                foreach (var f in new[] { "gzip:t.tar.gz", "gzip:t.tgz", "xz:t.tar.xz", "xz:t.txz", "bzip2:t.tar.bz2", "bzip2:t.tbz2" })
+                {
+                    string type = f.Split(':')[0], arc = System.IO.Path.Combine(d, f.Split(':')[1]);
+                    Run(new[] { "a", "-t" + type, "-y", "-sccUTF-8", "--", arc, "t.tar" }, d, null, null);
+                    string kept, o = ExtractForTest(arc, d, out kept);
+                    if (kept != null || File.ReadAllText(System.IO.Path.Combine(o, "자료", "하위", "나.txt"), Encoding.UTF8) != "둘째" || Directory.GetFileSystemEntries(o).Length != 1)
+                        throw new Exception("한 번에 풀기 실패: " + f + " / " + kept);
+                    DeleteOwnStage(o);
+                }
+                // 리눅스에서 만든 견본(내장 데이터): "./" 표기, zst, 심볼릭 링크 포함
+                foreach (var name in new[] { "dot.tar.gz", "zst.tar.zst", "link.tar.gz" })
+                {
+                    string arc = System.IO.Path.Combine(d, name), kept;
+                    File.WriteAllBytes(arc, Convert.FromBase64String(TestSamples.Get(name)));
+                    string o = ExtractForTest(arc, d, out kept);
+                    if (name == "link.tar.gz")
+                    {
+                        if (kept == null || Directory.GetFiles(o, "*.tar").Length != 1) throw new Exception("링크가 든 tar를 보존하지 않음");
+                    }
+                    else if (kept != null || !Directory.GetFiles(o, "a.txt", SearchOption.AllDirectories).Any()) throw new Exception("견본 풀기 실패: " + name + " / " + kept);
+                    DeleteOwnStage(o);
+                }
+                if (Directory.GetDirectories(d, ".zipeasy-*").Length != 0) throw new Exception("임시 폴더가 남음");
+            }
+            finally { try { Directory.Delete(d, true); } catch { } }
+        }
+
+        static string ExtractForTest(string arc, string d, out string kept)
+        {
+            Parse(Run(new[] { "l", "-slt", "-sccUTF-8", "-p", "--", arc }, d, null, null).Output, true, arc);
+            string stage = System.IO.Path.Combine(d, ".zipeasy-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            Run(new[] { "x", "-y", "-sccUTF-8", "-p", "-o" + stage, "--", arc }, d, null, null);
+            return UnpackInnerTar(stage, null, null, null, CancellationToken.None, out kept);
         }
 
         public static void SelfTest()

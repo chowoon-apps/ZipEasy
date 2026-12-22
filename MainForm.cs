@@ -488,7 +488,7 @@ namespace ZipEasy
                     try
                     {
                         string pwNow = pw;
-                        data = await Task.Run(() => Core.Parse(Core.Run(new[] { "l", "-slt" }.Concat(Common(p, pwNow, cp)).Concat(new[] { "--", p }), System.IO.Path.GetDirectoryName(p), null, Append, token).Output, false));
+                        data = await Task.Run(() => Core.Parse(Core.Run(new[] { "l", "-slt" }.Concat(Common(p, pwNow, cp)).Concat(new[] { "--", p }), System.IO.Path.GetDirectoryName(p), null, Append, token).Output, false, p));
                     }
                     catch (IOException ex) when (Core.IsPasswordError(ex) && attempt < 5)
                     {
@@ -592,7 +592,7 @@ namespace ZipEasy
             var targets = mode == "selected" || mode == "preview" ? new[] { active } : groups.Select(g => g.First).ToArray();
             string destination = dest.Text.Trim(), pw = pass.Text, cp = codepage;
             int policy = conflict;
-            bool preview = mode == "preview", canceled = false;
+            bool preview = mode == "preview", canceled = false, tarKept = false;
             string last = null;
             var failures = new List<string>();
             SetBusy(true);
@@ -625,7 +625,7 @@ namespace ZipEasy
                                 break;
                             }
                             var listing = Core.Run(new[] { "l", "-slt" }.Concat(common).Concat(new[] { "--", g.First }), parent, null, Append, token);
-                            var parsed = Core.Parse(listing.Output, true);
+                            var parsed = Core.Parse(listing.Output, true, g.First);
                             if (pw.Length == 0 && parsed.Any(x => x.Encrypted))
                             {
                                 // 목록은 보이지만 파일에 암호가 걸린 경우: 풀기 전에 미리 묻습니다.
@@ -646,7 +646,8 @@ namespace ZipEasy
                             string selection = null;
                             try
                             {
-                                if (selected != null)
+                                // 이름 없는 형식(.xz 등)은 항목이 하나뿐이고 이름이 추정값이므로 골라 풀지 않고 전체를 풉니다.
+                                if (selected != null && !parsed.Any(x => x.Unnamed))
                                 {
                                     if (selected.Any(x => !Core.Safe(x))) throw new IOException("안전하지 않은 선택 항목");
                                     selection = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZipEasy-selection-" + Guid.NewGuid().ToString("N") + ".txt");
@@ -662,6 +663,17 @@ namespace ZipEasy
                                 if (selection != null) try { File.Delete(selection); } catch { }
                             }
                             Core.NoReparse(stage);
+                            if (selected == null && Core.IsCompressedTar(g.First))
+                            {
+                                // .tar.gz 등: 안쪽 .tar까지 이어서 풉니다. 풀 수 없으면 .tar를 그대로 남깁니다.
+                                string kept;
+                                stage = Core.UnpackInnerTar(stage, BeginStep, UpdateProgress, Append, token, out kept);
+                                if (kept != null)
+                                {
+                                    tarKept = true;
+                                    Append("안쪽 .tar는 풀지 않고 파일로 남겼습니다: " + g.First + "\r\n이유: " + kept);
+                                }
+                            }
                             var items = Directory.GetFileSystemEntries(stage);
                             if (items.Length == 0) throw new IOException("해제된 항목이 없습니다.");
                             if (mode == "here" || mode == "selected" || preview)
@@ -740,7 +752,7 @@ namespace ZipEasy
                 if (!canceled)
                 {
                     bar.Value = 100;
-                    state.Text = "완료";
+                    state.Text = tarKept ? "완료 - 일부는 .tar 파일로 남겼습니다 (이유는 상세 로그)" : "완료";
                 }
             }
             catch (Exception ex) { Error(ex); return; }
@@ -758,7 +770,7 @@ namespace ZipEasy
             else if (mode != "test")
             {
                 if (openFolder.Checked && last != null) try { Process.Start("explorer.exe", Core.Q(last)); } catch (Exception ex) { Error(ex); }
-                if (auto.Checked) Close();
+                if (auto.Checked && !tarKept) Close();
             }
         }
 
