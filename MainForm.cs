@@ -1279,6 +1279,7 @@ namespace ZipEasy
                 }
             }
             catch { }
+            if (prefs.GetBool("maximized", false)) WindowState = FormWindowState.Maximized;
         }
 
         void SavePrefs()
@@ -1290,9 +1291,18 @@ namespace ZipEasy
             prefs.Set("codepage", codepage);
             prefs.Set("format", format);
             prefs.Set("level", level);
-            prefs.Set("width", Width);
-            prefs.Set("height", Height);
-            prefs.Set("queueHeight", split.SplitterDistance);
+            // 최대화·최소화 상태로 닫아도 원래 창 크기를 저장하고, 최대화 여부는 따로 기억합니다.
+            var normal = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
+            if (normal.Width >= Ui.S(300) && normal.Height >= Ui.S(200))
+            {
+                prefs.Set("width", normal.Width);
+                prefs.Set("height", normal.Height);
+            }
+            if (WindowState != FormWindowState.Minimized)
+            {
+                prefs.Set("maximized", WindowState == FormWindowState.Maximized);
+                prefs.Set("queueHeight", split.SplitterDistance);
+            }
             prefs.Set("recent", recent.ToArray());
             prefs.Save();
         }

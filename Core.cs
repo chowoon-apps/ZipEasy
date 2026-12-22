@@ -87,12 +87,20 @@ namespace ZipEasy
                 g.Kind = "숫자 분할";
                 pattern = "^" + Regex.Escape(m.Groups[1].Value) + @"\.(\d{3,})$";
             }
-            else if ((m = Regex.Match(name, @"^(.*)\.(rar|r\d{2}|zip|z\d{2})$", RegexOptions.IgnoreCase)).Success)
+            else if ((m = Regex.Match(name, @"^(.+)\.\d{3}$")).Success && File.Exists(System.IO.Path.Combine(dir, m.Groups[1].Value + ".001")))
+            {
+                // movie.001, a.tar.gz.001 같은 일반 분할. 이름이 우연히 숫자로 끝나는 일반 파일을
+                // 분할로 오해하지 않도록 같은 폴더에 .001이 있을 때만 묶습니다.
+                g.Kind = "숫자 분할";
+                pattern = "^" + Regex.Escape(m.Groups[1].Value) + @"\.(\d{3})$";
+            }
+            else if ((m = Regex.Match(name, @"^(.*)\.(rar|r\d{2}|zip|z\d{2})$", RegexOptions.IgnoreCase)).Success ||
+                     ((m = Regex.Match(name, @"^(.*)\.([s-y]\d{2})$", RegexOptions.IgnoreCase)).Success && File.Exists(System.IO.Path.Combine(dir, m.Groups[1].Value + ".rar"))))
             {
                 zip = m.Groups[2].Value.StartsWith("z", StringComparison.OrdinalIgnoreCase);
                 string b = m.Groups[1].Value;
                 g.Kind = zip ? "ZIP 분할" : "RAR 구형";
-                pattern = "^" + Regex.Escape(b) + (zip ? @"\.z(\d{2})$" : @"\.r(\d{2})$");
+                pattern = "^" + Regex.Escape(b) + (zip ? @"\.z(\d{2})$" : @"\.([r-y]\d{2})$");
                 main = System.IO.Path.Combine(dir, b + (zip ? ".zip" : ".rar"));
                 start = zip ? 1 : 0;
             }
@@ -102,8 +110,16 @@ namespace ZipEasy
                 foreach (string f in Directory.EnumerateFiles(dir))
                 {
                     var match = Regex.Match(System.IO.Path.GetFileName(f), pattern, RegexOptions.IgnoreCase);
-                    long n;
-                    if (match.Success && long.TryParse(match.Groups[1].Value, out n))
+                    if (!match.Success) continue;
+                    string num = match.Groups[1].Value;
+                    long n, offset = 0;
+                    if (char.IsLetter(num[0]))
+                    {
+                        // 구형 RAR: .r00~.r99 다음은 .s00, .t00 … 순서
+                        offset = (char.ToLowerInvariant(num[0]) - 'r') * 100;
+                        num = num.Substring(1);
+                    }
+                    if (long.TryParse(num, out n) && (n += offset) >= 0)
                         g.Parts.Add(new Part { Path = f, Number = n, Bytes = new FileInfo(f).Length });
                 }
                 g.Parts = g.Parts.OrderBy(p => p.Number).ThenBy(p => p.Path, StringComparer.OrdinalIgnoreCase).ToList();
@@ -146,7 +162,7 @@ namespace ZipEasy
         public static string Base(string path)
         {
             string s = Regex.Replace(System.IO.Path.GetFileName(path),
-                @"(?i)\.part\d+\.rar$|\.(7z|zip|rar)\.\d+$|\.tar\.(gz|bz2|xz|zst)$|\.(7z|zip|rar|tar|gz|bz2|xz|zst|cab|iso|wim|arj|lzh|tgz|tbz2|txz|001)$", "");
+                @"(?i)\.part\d+\.rar$|\.(7z|zip|rar)\.\d+$|\.tar\.(gz|bz2|xz|zst)(\.\d{3})?$|\.(7z|zip|rar|tar|gz|bz2|xz|zst|cab|iso|wim|arj|lzh|tgz|tbz2|txz|001)$", "");
             return s.Length == 0 ? "압축 해제" : s;
         }
 
@@ -341,6 +357,55 @@ namespace ZipEasy
         }
 
         // ───────────────────────── 자체 검사 (개발/설치 검증용) ─────────────────────────
+        /// <summary>개발용 확장 검사(--self-test에서만 실행, 설치할 때는 실행하지 않음): 일반 분할과 암호 오류 감지.</summary>
+        public static void ExtendedSelfTest()
+        {
+            string d = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZipEasy-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(d);
+            try
+            {
+                var data = new byte[300000];
+                new Random(7).NextBytes(data);
+                File.WriteAllBytes(System.IO.Path.Combine(d, "자료.bin"), data);
+
+                // 1) 일반 이름 분할(movie.001 …): 두 번째 파트를 골라도 첫 파트부터 풀리는지
+                string whole = System.IO.Path.Combine(d, "whole.7z");
+                Run(new[] { "a", "-t7z", "-mx=1", "-y", "-sccUTF-8", "--", whole, "자료.bin" }, d, null, null);
+                var bytes = File.ReadAllBytes(whole);
+                const int chunk = 100000;
+                int count = 0;
+                for (int pos = 0; pos < bytes.Length; pos += chunk)
+                    File.WriteAllBytes(System.IO.Path.Combine(d, "movie." + (++count).ToString("000")), bytes.Skip(pos).Take(chunk).ToArray());
+                var g = Discover(System.IO.Path.Combine(d, "movie.002"));
+                if (g.Parts.Count != count || !g.First.EndsWith("movie.001") || g.Warnings.Count != 0) throw new Exception("일반 분할 인식 실패");
+                string o = System.IO.Path.Combine(d, "out-split");
+                Run(new[] { "x", "-y", "-sccUTF-8", "-p", "-o" + o, "--", g.First }, d, null, null);
+                if (!File.ReadAllBytes(System.IO.Path.Combine(o, "자료.bin")).SequenceEqual(data)) throw new Exception("일반 분할 해제 결과 불일치");
+
+                // 2) 암호: 없음/틀림은 암호 오류로 감지하고, 맞으면 풀리는지 (ZIP, 7z, 목록까지 잠긴 7z)
+                foreach (var kind in new[] { "zip", "7z", "7z-mhe" })
+                {
+                    string fmt = kind.StartsWith("zip") ? "zip" : "7z", arc = System.IO.Path.Combine(d, "pw-" + kind + "." + fmt);
+                    var a = new List<string> { "a", "-t" + fmt, "-psecret", "-y", "-sccUTF-8" };
+                    if (fmt == "zip") a.Add("-mem=AES256");
+                    if (kind == "7z-mhe") a.Add("-mhe=on");
+                    a.AddRange(new[] { "--", arc, "자료.bin" });
+                    Run(a, d, null, null);
+                    foreach (var bad in new[] { "", "wrong" })
+                    {
+                        Exception err = null;
+                        try { Run(new[] { "x", "-y", "-sccUTF-8", "-p" + bad, "-o" + System.IO.Path.Combine(d, "bad"), "--", arc }, d, null, null); }
+                        catch (IOException ex) { err = ex; }
+                        if (!IsPasswordError(err)) throw new Exception("암호 오류 감지 실패: " + kind + " / '" + bad + "' / " + (err == null ? "오류 없음" : err.Message));
+                    }
+                    string good = System.IO.Path.Combine(d, "good-" + kind);
+                    Run(new[] { "x", "-y", "-sccUTF-8", "-psecret", "-o" + good, "--", arc }, d, null, null);
+                    if (!File.ReadAllBytes(System.IO.Path.Combine(good, "자료.bin")).SequenceEqual(data)) throw new Exception("암호 해제 결과 불일치: " + kind);
+                }
+            }
+            finally { try { Directory.Delete(d, true); } catch { } }
+        }
+
         public static void SelfTest()
         {
             if (Q("a b") != "\"a b\"" || Safe("..\\bad") || Safe("C:\\bad") || !Safe("폴더\\파일.txt"))

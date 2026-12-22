@@ -28,9 +28,34 @@ namespace ZipEasy
                         Core.Engine = Path.Combine(temp, "engine", "7z.exe");
                     }
                     Core.SelfTest();
+                    Core.ExtendedSelfTest();
                     Shortcuts.SelfTest(AppInfo.SelfPath);
                     using (var form = new MainForm(new string[0])) { var handle = form.Handle; }
                     File.WriteAllText(args[1], "PASS", Encoding.UTF8);
+                    return 0;
+                }
+
+                // 개발·검증용: 최대화한 채 닫고 다시 열었을 때 창 상태와 원래 크기가 유지되는지 (--window-test <결과 파일>)
+                if (args.Length >= 2 && args[0] == "--window-test")
+                {
+                    Payload.ExtractEngine(Core.Root);
+                    System.Drawing.Size before, after;
+                    bool maximized;
+                    using (var f = new MainForm(new string[0]))
+                    {
+                        f.Show(); Application.DoEvents();
+                        before = f.Size;
+                        f.WindowState = FormWindowState.Maximized; Application.DoEvents();
+                        f.Close(); Application.DoEvents();
+                    }
+                    using (var f = new MainForm(new string[0]))
+                    {
+                        f.Show(); Application.DoEvents();
+                        maximized = f.WindowState == FormWindowState.Maximized;
+                        f.WindowState = FormWindowState.Normal; Application.DoEvents();
+                        after = f.Size;
+                    }
+                    File.WriteAllText(args[1], (maximized && before == after ? "PASS" : "FAIL") + " 최대화 유지=" + maximized + " 이전=" + before + " 이후=" + after, Encoding.UTF8);
                     return 0;
                 }
 
