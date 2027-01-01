@@ -33,10 +33,8 @@ namespace ZipEasy
         /// <summary>탐색기에서 여러 항목을 골라 압축할 때 함께 넘어온 경로들.</summary>
         public List<string> ExtraPaths;
         bool skipSave;
-        // 진행 속도 계산용: 현재 단계의 기준 바이트(압축파일 크기 또는 압축 대상 크기)와 단계 시작 시각
-        long stepBytes;
-        int stepMax;
-        Stopwatch stepWatch = new Stopwatch();
+        readonly JobProgress job = new JobProgress();
+        readonly System.Windows.Forms.Timer progressTimer = new System.Windows.Forms.Timer { Interval = 300 };
 
         // ── 컨트롤 ──
         readonly ListView queue = new ListView(), view = new ListView();
@@ -61,6 +59,9 @@ namespace ZipEasy
             Font = new Font("맑은 고딕", 9);
             try { Icon = Icon.ExtractAssociatedIcon(AppInfo.SelfPath); } catch { }
             LoadPrefs();
+            bar.Maximum = 1000;
+            progressTimer.Tick += (s, e) => DrawProgress();
+            Disposed += (s, e) => progressTimer.Dispose();
 
             Controls.Add(layout);
             foreach (var h in new[] { 40, 23, -1, 34, 32, 42, 24, 20, 0 })
@@ -392,53 +393,30 @@ namespace ZipEasy
                 cts = new CancellationTokenSource();
                 bar.Style = ProgressBarStyle.Marquee;
                 watch = Stopwatch.StartNew();
+                progressTimer.Start();
                 log.Clear();
             }
             else
             {
+                progressTimer.Stop();
+                job.Stop();
                 bar.Style = ProgressBarStyle.Continuous;
                 if (cts != null) { cts.Dispose(); cts = null; }
             }
         }
 
-        /// <summary>작업 스레드에서 호출: 다음 엔진 실행의 기준 크기를 정하고 속도 측정을 다시 시작합니다.</summary>
-        void BeginStep(long bytes)
+        /// <summary>작업 중 0.3초마다 막대와 안내 문구를 새로 그립니다(엔진 신호가 뜸해도 시간이 멈춰 보이지 않음).</summary>
+        void DrawProgress()
         {
-            Interlocked.Exchange(ref stepBytes, bytes);
-            Interlocked.Exchange(ref stepMax, 0);
-            lock (stepWatch) stepWatch.Restart();
-        }
-
-        void UpdateProgress(int p)
-        {
-            if (IsDisposed) return;
-            // 7-Zip은 마무리 단계에서 퍼센트가 다시 낮게 표시되기도 하므로 한 단계 안에서는 뒤로 가지 않게 합니다.
-            int before;
-            do
+            if (!busy || !job.Active || cts == null || cts.IsCancellationRequested) return;
+            double f = job.Fraction(Core.EngineReadBytes());
+            // 1%가 되기 전에는 빈 막대 대신 움직이는 막대를 유지합니다.
+            if (f >= 0.01)
             {
-                before = stepMax;
-                if (p <= before) { p = before; break; }
-            } while (Interlocked.CompareExchange(ref stepMax, p, before) != before);
-            double seconds;
-            lock (stepWatch) seconds = stepWatch.Elapsed.TotalSeconds;
-            long bytes = Interlocked.Read(ref stepBytes);
-            try
-            {
-                BeginInvoke((Action)(() =>
-                {
-                    if (!busy || (cts != null && cts.IsCancellationRequested)) return;
-                    bar.Style = ProgressBarStyle.Continuous;
-                    bar.Value = Math.Max(0, Math.Min(100, p));
-                    var text = new StringBuilder("작업 중 · " + p + "%");
-                    if (bytes > 0 && p > 0 && seconds >= 1)
-                        text.Append(" · 약 " + Core.Size((long)(bytes * (p / 100.0) / seconds)) + "/s");
-                    text.Append(" · 경과 " + watch.Elapsed.ToString(@"hh\:mm\:ss"));
-                    if (p > 0 && p < 100 && seconds >= 1)
-                        text.Append(" · 남은 시간 약 " + TimeSpan.FromSeconds(Math.Min(864000, seconds * (100.0 - p) / p)).ToString(@"hh\:mm\:ss"));
-                    state.Text = text.ToString();
-                }));
+                if (bar.Style != ProgressBarStyle.Continuous) bar.Style = ProgressBarStyle.Continuous;
+                bar.Value = (int)(f * bar.Maximum);
             }
-            catch { }
+            state.Text = job.Text(f, watch.Elapsed);
         }
 
         void Append(string text)
@@ -505,7 +483,7 @@ namespace ZipEasy
                 recent.Insert(0, p);
                 if (recent.Count > 12) recent.RemoveRange(12, recent.Count - 12);
                 RenderEntries();
-                bar.Value = 100;
+                bar.Value = bar.Maximum;
                 state.Text = "내부 목록 준비 완료";
             }
             catch (OperationCanceledException) { canceled = true; }
@@ -596,16 +574,20 @@ namespace ZipEasy
             string last = null;
             var failures = new List<string>();
             SetBusy(true);
-            state.Text = "작업 중";
+            state.Text = mode == "test" ? "검사 준비 중..." : "압축 풀기 준비 중...";
             var token = cts.Token;
             try
             {
                 last = await Task.Run(() =>
                 {
                     string result = null;
+                    var sizes = targets.Select(t => { try { return Core.Discover(t).Bytes; } catch { return 0L; } }).ToArray();
+                    job.Start(mode == "test" ? "검사하는 중" : "압축 푸는 중", targets.Length, sizes.Sum());
+                    int number = 0;
                     foreach (string target in targets)
                     {
                         if (token.IsCancellationRequested) { canceled = true; break; }
+                        job.NextItem(System.IO.Path.GetFileName(target), sizes[number++]);
                         string stage = null, previewDir = null;
                         int attempt = 0;
                         while (true)
@@ -619,8 +601,8 @@ namespace ZipEasy
                             var common = Common(g.First, pw, cp);
                             if (mode == "test")
                             {
-                                BeginStep(g.Bytes);
-                                Core.Run(new[] { "t", "-bsp1" }.Concat(common).Concat(new[] { "--", g.First }), parent, UpdateProgress, Append, token);
+                                job.Step(0, 1, g.Bytes);
+                                Core.Run(new[] { "t", "-bsp1" }.Concat(common).Concat(new[] { "--", g.First }), parent, job.Percent, Append, token);
                                 Append("검사 성공: " + g.First);
                                 break;
                             }
@@ -655,8 +637,8 @@ namespace ZipEasy
                                     a.AddRange(new[] { "-spd", "-scsUTF-8", "-i@" + selection });
                                 }
                                 a.AddRange(new[] { "--", g.First });
-                                BeginStep(g.Bytes);
-                                Core.Run(a, parent, UpdateProgress, Append, token);
+                                job.Step(0, selected == null && Core.IsCompressedTar(g.First) ? 0.5 : 1, g.Bytes);
+                                Core.Run(a, parent, job.Percent, Append, token);
                             }
                             finally
                             {
@@ -667,7 +649,7 @@ namespace ZipEasy
                             {
                                 // .tar.gz 등: 안쪽 .tar까지 이어서 풉니다. 풀 수 없으면 .tar를 그대로 남깁니다.
                                 string kept;
-                                stage = Core.UnpackInnerTar(stage, BeginStep, UpdateProgress, Append, token, out kept);
+                                stage = Core.UnpackInnerTar(stage, b => job.Step(0.5, 1, b), job.Percent, Append, token, out kept);
                                 if (kept != null)
                                 {
                                     tarKept = true;
@@ -751,7 +733,7 @@ namespace ZipEasy
                 if (failures.Count > 0) throw new IOException(string.Join("\r\n", failures));
                 if (!canceled)
                 {
-                    bar.Value = 100;
+                    bar.Value = bar.Maximum;
                     state.Text = tarKept ? "완료 - 일부는 .tar 파일로 남겼습니다 (이유는 상세 로그)" : "완료";
                 }
             }
@@ -806,7 +788,11 @@ namespace ZipEasy
                 dlg.AcceptButton = ok;
                 dlg.CancelButton = cancel;
                 dlg.Shown += (s, e) => box.Focus();
-                if (dlg.ShowDialog(this) != DialogResult.OK || box.Text.Length == 0) return null;
+                // 암호를 입력하는 동안은 남은 시간 계산에서 뺍니다.
+                if (watch != null) watch.Stop();
+                DialogResult answer;
+                try { answer = dlg.ShowDialog(this); } finally { if (watch != null && busy) watch.Start(); }
+                if (answer != DialogResult.OK || box.Text.Length == 0) return null;
                 pass.Text = box.Text;
                 return box.Text;
             }
@@ -890,7 +876,7 @@ namespace ZipEasy
             bool canceled = false;
             string made = null;
             SetBusy(true);
-            state.Text = "압축 중";
+            state.Text = "압축할 파일 크기를 확인하는 중...";
             var token = cts.Token;
             try
             {
@@ -905,8 +891,11 @@ namespace ZipEasy
                     a.AddRange(files.Select(f => ".\\" + System.IO.Path.GetFileName(f)));
                     try
                     {
-                        BeginStep(InputBytes(files, token));
-                        Core.Run(a, parent, UpdateProgress, Append, token);
+                        long inputBytes = InputBytes(files, token);
+                        job.Start("압축하는 중", 1, inputBytes);
+                        job.NextItem(name + "." + fmt, inputBytes);
+                        job.Step(0, 1, inputBytes);
+                        Core.Run(a, parent, job.Percent, Append, token);
                         string final = System.IO.Path.Combine(output, name + "." + fmt);
                         int i = 2;
                         while (File.Exists(final) || Directory.Exists(final) || Directory.EnumerateFiles(output, System.IO.Path.GetFileName(final) + ".*").Any())
@@ -936,7 +925,7 @@ namespace ZipEasy
                 if (!canceled)
                 {
                     state.Text = "완료";
-                    bar.Value = 100;
+                    bar.Value = bar.Maximum;
                 }
             }
             catch (Exception ex) { Error(ex); return; }
@@ -1226,10 +1215,12 @@ namespace ZipEasy
             state.Text = "업데이트 내려받는 중...";
             var token = cts.Token;
             string downloaded = Updater.DownloadPath;
-            BeginStep(info.Size);
+            job.Start("업데이트 내려받는 중", 1, info.Size);
+            job.NextItem("", info.Size);
             try
             {
-                await Task.Run(() => Updater.Download(info, downloaded, UpdateProgress, token));
+                await Task.Run(() => Updater.Download(info, downloaded, job.Percent, token));
+                job.Stop();
                 state.Text = "검사 완료 · 새 버전을 시작하는 중...";
                 SavePrefs();
                 await Task.Run(() => Updater.ApplyAndLaunch(downloaded));

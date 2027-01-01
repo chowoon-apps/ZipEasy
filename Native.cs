@@ -10,6 +10,23 @@ namespace ZipEasy
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern int AssocQueryStringW(uint flags, uint kind, string assoc, string extra, StringBuilder output, ref uint chars);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoCounters { public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetProcessIoCounters(IntPtr process, out IoCounters counters);
+
+        /// <summary>프로세스가 지금까지 읽은 용량. 알 수 없으면 0.</summary>
+        public static long ReadBytes(System.Diagnostics.Process p)
+        {
+            try
+            {
+                IoCounters c;
+                return p != null && GetProcessIoCounters(p.Handle, out c) ? (long)Math.Min(c.ReadBytes, (ulong)long.MaxValue) : 0;
+            }
+            catch { return 0; }
+        }
+
         [DllImport("shell32.dll")]
         static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
 

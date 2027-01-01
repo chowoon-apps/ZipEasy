@@ -241,6 +241,11 @@ namespace ZipEasy
         // ───────────────────────── 7-Zip 실행 ─────────────────────────
         static readonly Regex ProgressRx = new Regex(@"^\s*(\d{1,3})%", RegexOptions.Compiled);
 
+        static volatile Process running;
+
+        /// <summary>지금 실행 중인 7-Zip이 읽은 용량(진행률을 0.1% 단위로 채우는 데 사용).</summary>
+        public static long EngineReadBytes() { return Native.ReadBytes(running); }
+
         /// <summary>
         /// 7-Zip을 실행합니다. 7-Zip은 진행률을 줄바꿈 없이 백스페이스(\b)로 덮어쓰므로
         /// 표준 출력을 한 글자씩 읽어 진행률을 즉시 해석합니다. 취소하면 엔진 프로세스를 종료합니다.
@@ -265,6 +270,7 @@ namespace ZipEasy
             {
                 p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
                 if (!p.Start()) throw new IOException("7-Zip 시작 실패");
+                running = p;
                 p.StandardInput.Close();
                 p.BeginErrorReadLine();
 
@@ -275,8 +281,12 @@ namespace ZipEasy
                     try { if (!p.HasExited) p.Kill(); } catch { }
                 }))
                 {
-                    ReadOutput(p.StandardOutput, output, progress);
-                    p.WaitForExit();
+                    try
+                    {
+                        ReadOutput(p.StandardOutput, output, progress);
+                        p.WaitForExit();
+                    }
+                    finally { running = null; }
                 }
 
                 if (killed || cancel.IsCancellationRequested) throw new OperationCanceledException("사용자가 작업을 취소했습니다.");
@@ -469,6 +479,25 @@ namespace ZipEasy
             }
             finally { try { Directory.Delete(d, true); } catch { } }
             TarSelfTest();
+            ReadCounterSelfTest();
+        }
+
+        /// <summary>개발용: 엔진이 읽은 용량을 실제로 알 수 있는지(Windows 전용) 확인합니다.</summary>
+        static void ReadCounterSelfTest()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+            string d = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZipEasy-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(d);
+            try
+            {
+                var data = new byte[120 * 1048576];
+                new Random(3).NextBytes(data);
+                File.WriteAllBytes(System.IO.Path.Combine(d, "big.bin"), data);
+                long max = 0;
+                Run(new[] { "a", "-tzip", "-mx=1", "-bsp1", "-y", "--", System.IO.Path.Combine(d, "b.zip"), "big.bin" }, d, p => max = Math.Max(max, EngineReadBytes()), null);
+                if (max < 1048576 || max > data.Length * 2L) throw new Exception("엔진이 읽은 용량 확인 실패: " + max);
+            }
+            finally { try { Directory.Delete(d, true); } catch { } }
         }
 
         /// <summary>개발용: .tar.gz/.xz/.bz2/.zst를 한 번에 풀기, 이름 없는 형식 목록, "./" 표기, 링크 포함 tar 보존을 실제 엔진으로 확인합니다.</summary>
